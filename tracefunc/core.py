@@ -1,3 +1,5 @@
+"""Line-by-line Python execution tracing with hit counts and per-variable snapshots via sys.monitoring."""
+
 import ast, builtins, dis, inspect, os, sys, sysconfig, textwrap
 from fastcore.utils import *
 
