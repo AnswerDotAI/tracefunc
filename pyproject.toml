@@ -10,13 +10,13 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
-keywords = ['nbdev', 'jupyter', 'notebook', 'python']
+keywords = ['python', 'tracing', 'debugging']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
 dependencies = []
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/tracefunc"
-Documentation = "https://AnswerDotAI.github.io/tracefunc"
+Documentation = "https://AnswerDotAI.github.io/tracefunc/"
 
 [project.entry-points.nbdev]
 tracefunc = "tracefunc._modidx:d"
@@ -29,12 +29,6 @@ version = {attr = "tracefunc.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["tracefunc"]
-
-[tool.nbdev]
-to_meta = ["export"]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-custom_sidebar = false
 
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
