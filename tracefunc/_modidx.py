@@ -5,6 +5,6 @@ d = { 'settings': { 'branch': 'main',
                 'git_url': 'https://github.com/AnswerDotAI/tracefunc',
                 'doc_host': 'https://AnswerDotAI.github.io',
                 'doc_baseurl': '/tracefunc'},
-  'syms': { 'tracefunc.core': { 'tracefunc.core': ('docs/api/core.html', 'tracefunc/core.py'),
-                                'tracefunc.core.TraceResults': ('docs/api/core.html#traceresults', 'tracefunc/core.py'),
-                                'tracefunc.core.tracefunc': ('docs/api/core.html#tracefunc', 'tracefunc/core.py')}}}
+  'syms': { 'tracefunc.core': { 'tracefunc.core': ('api/core.html', 'tracefunc/core.py'),
+                                'tracefunc.core.TraceResults': ('api/core.html#traceresults', 'tracefunc/core.py'),
+                                'tracefunc.core.tracefunc': ('api/core.html#tracefunc', 'tracefunc/core.py')}}}
