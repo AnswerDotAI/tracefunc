@@ -8,3 +8,5 @@ d = { 'settings': { 'branch': 'main',
   'syms': { 'tracefunc.core': { 'tracefunc.core': ('api/core.html', 'tracefunc/core.py'),
                                 'tracefunc.core.TraceResults': ('api/core.html#traceresults', 'tracefunc/core.py'),
                                 'tracefunc.core.tracefunc': ('api/core.html#tracefunc', 'tracefunc/core.py')}}}
+
+docs = {'API': ['tracefunc.core']}

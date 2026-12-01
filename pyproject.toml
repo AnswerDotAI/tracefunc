@@ -18,7 +18,7 @@ dependencies = []
 Repository = "https://github.com/AnswerDotAI/tracefunc"
 Documentation = "https://AnswerDotAI.github.io/tracefunc/"
 
-[project.entry-points.nbdev]
+[project.entry-points.fastship]
 tracefunc = "tracefunc._modidx:d"
 
 [project.entry-points.pyskills]
