@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracefunc"
-dynamic = ["version"]
 description = "AST-level execution tracing via sys.monitoring"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,6 +12,7 @@ authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
 keywords = ['python', 'tracing', 'debugging']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
 dependencies = []
+version = "0.0.8"
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/tracefunc"
@@ -23,9 +23,6 @@ tracefunc = "tracefunc._modidx:d"
 
 [project.entry-points.pyskills]
 tracefunc = "tracefunc.skill"
-
-[tool.setuptools.dynamic]
-version = {attr = "tracefunc.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["tracefunc"]
