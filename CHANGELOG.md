@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.8
+
+### Bug Fixes
+
+- Fix tracing across Unicode and recursion limits ([#5](https://github.com/AnswerDotAI/tracefunc/pull/5)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.7
 
 ### New Features
@@ -38,4 +45,3 @@
 ## 0.0.1
 
 - init release
-
