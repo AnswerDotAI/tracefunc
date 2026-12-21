@@ -83,14 +83,9 @@ def _targeted_inner(x):
     return y
 
 
-def _wrapper_calls_target_two_places(n):
-    out = []
-    for i in range(n):
-        if i % 2:
-            out.append(_targeted_inner(i))
-        else:
-            out.append(_targeted_inner(i + 10))
-    return out
+def _wrapper_calls_target_two_places():
+    _targeted_inner(10)
+    _targeted_inner(1)
 
 
 class _StackClass:
@@ -107,57 +102,16 @@ def _wrapper_calls_method(x):
 # Helpers
 # ----------------------------
 
-def _match_keys(res: dict, snippet: str) -> list[str]:
-    """Return all keys whose stripped text equals `snippet`."""
-    keys = [k for k in res.keys() if k.strip() == snippet]
-    assert keys, f"Did not find a key matching snippet: {snippet!r}. Keys were: {sorted(res)!r}"
-    return keys
-
-
-def _get_entry(res: dict, snippet: str, *, nth: int = 0):
-    """Return (key, (count, vars_map)) for the nth matching key."""
-    keys = _match_keys(res, snippet)
-    assert nth < len(keys), f"Only {len(keys)} matches for {snippet!r}, requested nth={nth}."
-    k = keys[nth]
-    return k, res[k]
-
-
-def _call_entry(call_entry):
-    assert isinstance(call_entry, tuple) and len(call_entry) == 2
-    stack, call_res = call_entry
-    assert isinstance(stack, str)
-    return stack, call_res
-
-
-def _assert_shape(call_res: dict):
+def _assert_shape(call_res):
     assert isinstance(call_res, dict)
-    for k, v in call_res.items():
-        assert isinstance(k, str)
-        assert isinstance(v, tuple) and len(v) == 2
-        count, vars_map = v
-        assert isinstance(count, int) and count >= 0
-        assert isinstance(vars_map, dict)
-        for name, samples in vars_map.items():
-            assert isinstance(name, str)
-            assert isinstance(samples, list)
-            for tup in samples:
-                assert isinstance(tup, tuple) and len(tup) == 2
-                tname, r = tup
-                assert isinstance(tname, str)
-                assert isinstance(r, str)
-                assert len(r) <= 50
-
-
-def _assert_sample_lengths_match_counts(call_res: dict):
-    """
-    For every line:
-      - if count <= 10, each variable list length equals count
-      - if count > 10, each variable list length equals 10
-    """
-    for _, (count, vars_map) in call_res.items():
-        expected = min(count, 10)
-        for _, samples in vars_map.items():
-            assert len(samples) == expected
+    for key, (count, variables) in call_res.items():
+        assert isinstance(key, str) and isinstance(count, int) and count >= 0
+        assert isinstance(variables, dict)
+        for name, samples in variables.items():
+            assert isinstance(name, str) and isinstance(samples, list)
+            assert len(samples) == min(count, 10)
+            for tname, r in samples:
+                assert isinstance(tname, str) and isinstance(r, str) and len(r) <= 50
 
 
 # ----------------------------
@@ -172,43 +126,65 @@ def test_tracefunc_returns_list_shape_and_restores_trace_on_success():
 
     assert isinstance(res_list, list)
     assert len(res_list) == 1
-    _, call_res = _call_entry(res_list[0])
+    stack, call_res = res_list[0]
+    assert stack == ""
     _assert_shape(call_res)
-    _assert_sample_lengths_match_counts(call_res)
 
+
+def test_match_and_non_ascii_columns():
+    def choose(π):
+        match π:
+            case 1: v = 'λ'; return v
+    _,trace = tracefunc(choose, 1, incl_unhit=True)[0]
+    assert list(trace) == ['match π:', 'case 1:', "v = 'λ'", 'return v']
+    assert trace['return v'][0] == 1
 
 def test_comprehension_expression_statement_now_records_the_comprehension_line():
-    _, res = _call_entry(tracefunc(_comp_expr, 4)[0])
+    _, res = tracefunc(_comp_expr, 4)[0]
 
     # Now: Expr stmt + comprehension node + return
     assert len(res) == 3
 
     # Expr(ListComp) statement itself has no vars (we don't descend into comp for that stmt).
-    _, (count_stmt, vars_stmt) = _get_entry(res, "[i for i in range(n)]", nth=0)
+    count_stmt, vars_stmt = res["[i for i in range(n)]"]
     assert count_stmt == 1
     assert vars_stmt == {}
 
     # The comprehension node line is separate and shows internal i iteration values.
-    _, (count_comp, vars_comp) = _get_entry(res, "[i for i in range(n)]", nth=1)
+    count_comp, vars_comp = res["[i for i in range(n)] "]
     assert count_comp == 4
     assert "i" in vars_comp
     assert [t[1] for t in vars_comp["i"]] == ["0", "1", "2", "3"]
 
 
+def test_generator_snapshots():
+    def total(): return sum(i for i in range(3))
+    _, trace = tracefunc(total)[0]
+    count, values = trace['(i for i in range(3))']
+    assert count == 3 and values['i'] == [('int', str(i)) for i in range(3)]
+
+def test_calls_past_limit_do_not_count_towards_parent():
+    def recurse(n):
+        if n: return recurse(n-1)
+        return None
+    calls = tracefunc(recurse, 10)
+    assert len(calls) == 10
+    assert all('return None' not in trace for _,trace in calls)
+
 def test_records_builtins_and_globals_as_variables():
-    _, res = _call_entry(tracefunc(_builtin_global, [1, 2, 3])[0])
+    _, res = tracefunc(_builtin_global, [1, 2, 3])[0]
 
     assert len(res) == 3
 
     # g = GLOB
-    _, (c1, v1) = _get_entry(res, "g = GLOB")
+    c1, v1 = res["g = GLOB"]
     assert c1 == 1
     assert set(v1) == {"GLOB", "g"}
     assert v1["GLOB"] == [("int", "10")]
     assert v1["g"] == [("int", "10")]
 
     # n = len(seq)
-    _, (c2, v2) = _get_entry(res, "n = len(seq)")
+    c2, v2 = res["n = len(seq)"]
     assert c2 == 1
     assert set(v2) == {"len", "n", "seq"}
     assert v2["n"] == [("int", "3")]
@@ -217,19 +193,19 @@ def test_records_builtins_and_globals_as_variables():
 
 
 def test_deleting_a_variable_records_unavailable_value():
-    _, res = _call_entry(tracefunc(_del_var)[0])
+    _, res = tracefunc(_del_var)[0]
 
     assert len(res) == 3
 
     # del x should record x as unavailable after deletion.
-    _, (c, v) = _get_entry(res, "del x")
+    c, v = res["del x"]
     assert c == 1
     assert set(v) == {"x"}
     assert v["x"] == [("NameError", "<unavailable>")]
 
 
 def test_duplicate_source_lines_are_disambiguated_with_unique_keys():
-    _, res = _call_entry(tracefunc(_dupes)[0])
+    _, res = tracefunc(_dupes)[0]
 
     assert len(res) == 3
 
@@ -247,12 +223,12 @@ def test_duplicate_source_lines_are_disambiguated_with_unique_keys():
 
 
 def test_max_10_samples_per_line_but_count_keeps_growing():
-    _, res = _call_entry(tracefunc(_many_hits)[0])
+    _, res = tracefunc(_many_hits)[0]
 
     # x = 0, for..., x += i, return x
     assert len(res) == 4
 
-    _, (count, vars_map) = _get_entry(res, "x += i")
+    count, vars_map = res["x += i"]
     assert count == 20
     assert set(vars_map) == {"i", "x"}
 
@@ -269,7 +245,7 @@ def test_max_10_samples_per_line_but_count_keeps_growing():
 
 
 def test_traces_class_body_and_method_body_when_method_is_called():
-    _, res = _call_entry(tracefunc(_class_and_method)[0])
+    _, res = tracefunc(_class_and_method)[0]
 
     # Outer: class C, c=..., r=..., return r (4)
     # Class body: y=..., def inc (2)
@@ -277,32 +253,32 @@ def test_traces_class_body_and_method_body_when_method_is_called():
     assert len(res) == 8
 
     # Class header line exists and is hit.
-    _, (c_cls, v_cls) = _get_entry(res, "class C:")
+    c_cls, v_cls = res["class C:"]
     assert c_cls == 1
     assert set(v_cls) == {"C"}
     assert v_cls["C"] and v_cls["C"][0][0] == "type"
 
     # Class body assignment hit once.
-    _, (c_y, v_y) = _get_entry(res, "y = 7")
+    c_y, v_y = res["y = 7"]
     assert c_y == 1
     assert set(v_y) == {"y"}
     assert v_y["y"] == [("int", "7")]
 
     # Method def line hit once (definition executed during class body execution).
-    _, (c_def, v_def) = _get_entry(res, "def inc(self, z):")
+    c_def, v_def = res["def inc(self, z):"]
     assert c_def == 1
     assert set(v_def) == {"inc"}
     assert v_def["inc"] and v_def["inc"][0][0] == "function"
 
     # Method body is traced when called.
-    _, (c_t, v_t) = _get_entry(res, "t = z + self.y")
+    c_t, v_t = res["t = z + self.y"]
     assert c_t == 1
     assert set(v_t) == {"self", "t", "z"}
     assert v_t["z"] == [("int", "5")]
     assert v_t["t"] == [("int", "12")]
     assert v_t["self"][0][0] == "C"  # instance type name
 
-    _, (c_ret, v_ret) = _get_entry(res, "return t")
+    c_ret, v_ret = res["return t"]
     assert c_ret == 1
     assert set(v_ret) == {"t"}
     assert v_ret["t"] == [("int", "12")]
@@ -315,33 +291,27 @@ def test_exception_returns_traces_and_restores_trace():
 
     assert sys.gettrace() is before
     assert isinstance(res.exc, ValueError)
-    _, trace = _call_entry(res[0])
-    _, (c_x, v_x) = _get_entry(trace, "x = 1")
+    _, trace = res[0]
+    c_x, v_x = trace["x = 1"]
     assert c_x == 1 and v_x["x"] == [("int", "1")]
 
 
 def test_first_call_records_hits_and_second_call_is_consistent():
-    _, res1 = _call_entry(tracefunc(_first_call_demo, 3)[0])
-    _, res2 = _call_entry(tracefunc(_first_call_demo, 3)[0])
+    _, res1 = tracefunc(_first_call_demo, 3)[0]
+    _, res2 = tracefunc(_first_call_demo, 3)[0]
 
-    _, (c_total, _) = _get_entry(res1, "total = 0")
-    _, (c_for, _) = _get_entry(res1, "for i in range(n):")
-    _, (c_add, _) = _get_entry(res1, "total += i")
-    _, (c_ret, _) = _get_entry(res1, "return total")
+    c_total, _ = res1["total = 0"]
+    c_for, _ = res1["for i in range(n):"]
+    c_add, _ = res1["total += i"]
+    c_ret, _ = res1["return total"]
     assert (c_total, c_add, c_ret) == (1, 3, 1)
     assert c_for >= 3
 
-    # Second call should be consistent with the first.
-    _, (c_total2, _) = _get_entry(res2, "total = 0")
-    _, (c_for2, _) = _get_entry(res2, "for i in range(n):")
-    _, (c_add2, _) = _get_entry(res2, "total += i")
-    _, (c_ret2, _) = _get_entry(res2, "return total")
-    assert (c_total2, c_add2, c_ret2) == (1, 3, 1)
-    assert c_for2 >= 3
+    assert res1 == res2
 
 
 def test_stack_traces_include_target_and_show_two_call_sites():
-    res_list = tracefunc(_wrapper_calls_target_two_places, 2, target_func=_targeted_inner)
+    res_list = tracefunc(_wrapper_calls_target_two_places, target_func=_targeted_inner)
     assert len(res_list) == 2
     stacks = [entry[0] for entry in res_list]
     assert len(set(stacks)) == 2
