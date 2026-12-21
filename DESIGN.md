@@ -76,7 +76,7 @@ The implementation recursively walks the AST under the function node and collect
 
 - Simple statements and comprehensions use their full node span.
 - Compound statements use a header-only span that stops at the first body element.
-- Source snippets are sliced from the dedented source; if slicing fails, `ast.unparse` is used as a fallback.
+- Slice the dedented UTF-8 source at the same byte offsets used to match bytecode positions.
 - Duplicate snippets are disambiguated by appending spaces until unique.
 
 ### `NameCollector` (variable discovery)
@@ -116,10 +116,7 @@ If `target_func` is `None`, `stack_str` is empty.
 
 ### Mapping execution position to an AST line
 
-- `dis.get_instructions` is used to build a mapping from instruction offset -> (`lineno`, `col`).
-- The current (`lineno`, `col`) is matched against the smallest AST span that contains it.
-
-This is what enables statement-level tracing when multiple statements share a single physical line.
+The first time a code object runs, `_Monitor` matches each instruction's line and byte column from `dis.get_instructions` to the smallest enclosing AST span. Two statements on the same physical line have different spans. Subsequent events use the instruction offset to look up the matching statement and comprehension directly.
 
 ### Statement transitions and snapshots
 
@@ -151,7 +148,6 @@ Values are recorded as (`type_name`, `truncated_repr`). Unavailable values (e.g.
 ## Behavioral notes and caveats
 
 - Header hit counts for compound statements can be non-obvious because they depend on compiler details; tests generally check presence rather than exact header counts.
-- Key snippets are best-effort slices; unusual formatting or multiline expressions may fall back to `ast.unparse`.
 - Builtins/globals are included when referenced by name (e.g., `len`, `range`).
 - Opcode-level tracing is slower than line-level tracing and intended for debugging, not production.
 - `sys.gettrace` is not disturbed; `sys.monitoring` is enabled and cleaned up inside a finally block.
