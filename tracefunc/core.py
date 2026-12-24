@@ -98,7 +98,7 @@ def _find_target_node(target_func):
     return src, block_first_lineno, base_indent, root
 
 def _analyze_target(target_func):
-    "Parse `target_func` source into `_LineInfo` entries, line-to-id lookup maps, and source line bounds."
+    "Parse `target_func` source into `_LineInfo` entries and line-to-id lookup maps."
     src, block_first_lineno, base_indent, root = _find_target_node(target_func)
     # AST and bytecode columns both count UTF-8 bytes, not characters.
     lines_text = src.encode()
@@ -136,7 +136,7 @@ def _analyze_target(target_func):
         a,b = infos[i].span
         return b[0]-a[0], b[1]-a[1]
     for ids in (*stmts.values(), *comps.values()): ids.sort(key=span_key)
-    return infos, stmts, comps, target_func.__code__.co_firstlineno, block_first_lineno + root.end_lineno - 1
+    return infos, stmts, comps
 
 def _describe(value, max_len=50):
     try: r = repr(value)
@@ -190,10 +190,15 @@ def _lookup_id(lines, line_map, pos):
         start,end = lines[i].span
         if start <= pos < end: return i
 
+def _code_tree(code):
+    yield code
+    for child in code.co_consts:
+        if inspect.iscode(child): yield from _code_tree(child)
+
 class _Monitor:
     "Hold per-run monitoring state and callbacks for one tracefunc invocation."
     def __init__(self, target_func, stack_anchor):
-        self.lines, self.stmts, self.comps, self.start, self.end = _analyze_target(target_func)
+        self.lines, self.stmts, self.comps = _analyze_target(target_func)
         self.target = target_func.__code__
         self.stack_anchor = stack_anchor
         self.stack_base = os.path.dirname(stack_anchor.co_filename) if stack_anchor else None
@@ -225,7 +230,6 @@ class _Monitor:
             except Exception: samples.append(("NameError", "<unavailable>"))
 
     def on_start(self, code, offset):
-        if code.co_filename != self.target.co_filename or not self.start <= code.co_firstlineno <= self.end: return
         frame = sys._getframe(1)
         if code is self.target:
             if len(self.calls) >= _MAX_CALLS: return
@@ -245,7 +249,6 @@ class _Monitor:
         if prev is not None: self._snapshot(data, prev, frame)
 
     def on_instruction(self, code, offset):
-        if code not in self.locations: return
         frame = sys._getframe(1)
         if not (state := self.frames.get(id(frame))): return
         data,prev = state
@@ -257,21 +260,23 @@ class _Monitor:
 
     def run(self, fn, args, kwargs):
         mon = sys.monitoring
+        ev = mon.events
+        codes = tuple(_code_tree(self.target))
+        callbacks = {ev.PY_START:self.on_start, ev.PY_RETURN:self.on_end, ev.PY_UNWIND:self.on_end, ev.INSTRUCTION:self.on_instruction}
         for tid in range(6):
             try: mon.use_tool_id(tid, "tracefunc")
             except ValueError: continue
             break
         else: raise RuntimeError("tracefunc could not acquire a sys.monitoring tool id.")
-        ev = mon.events
         try:
-            mon.register_callback(tid, ev.PY_START, self.on_start)
-            mon.register_callback(tid, ev.PY_RETURN, self.on_end)
-            mon.register_callback(tid, ev.PY_UNWIND, self.on_end)
-            mon.register_callback(tid, ev.INSTRUCTION, self.on_instruction)
-            mon.set_events(tid, ev.INSTRUCTION | ev.PY_START | ev.PY_RETURN | ev.PY_UNWIND)
+            for event,cb in callbacks.items(): mon.register_callback(tid, event, cb)
+            mon.set_events(tid, ev.PY_UNWIND)
+            for code in codes: mon.set_local_events(tid, code, ev.INSTRUCTION | ev.PY_START | ev.PY_RETURN)
             try: fn(*args, **kwargs)
             except Exception as e: return e
         finally:
             mon.set_events(tid, ev.NO_EVENTS)
+            for code in codes: mon.set_local_events(tid, code, ev.NO_EVENTS)
+            for event in callbacks: mon.register_callback(tid, event, None)
             mon.free_tool_id(tid)
 
