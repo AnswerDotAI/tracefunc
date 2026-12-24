@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.9
+
+### New Features
+
+- Restrict instruction monitoring to relevant code objects ([#6](https://github.com/AnswerDotAI/tracefunc/pull/6)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.8
 
 ### Bug Fixes
