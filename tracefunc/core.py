@@ -17,7 +17,7 @@ If `fn` raises, `tracefunc` stores the exception on `res.exc` and returns all tr
 # - title: Tracing API
 
 from itertools import accumulate
-import ast, builtins, dis, inspect, os, sys, sysconfig, textwrap
+import ast, builtins, dis, inspect, os, sys, sysconfig, textwrap, traceback
 
 __all__ = ['tracefunc', 'TraceResults']
 
@@ -165,26 +165,6 @@ def _path_replacements():
     repls.sort(key=lambda x: len(x[0]), reverse=True)
     return repls
 
-def _stack_str(frame, stack_anchor, stack_base, repls):
-    if stack_anchor is None: return ""
-    frames = []
-    while frame:
-        frames.append(frame)
-        frame = frame.f_back
-    frames.reverse()
-    for i, fr in enumerate(frames):
-        if fr.f_code is stack_anchor:
-            frames = frames[i:]
-            break
-    else: return ""
-    def _shorten(path):
-        if stack_base and path.startswith(stack_base + os.sep): return os.path.relpath(path, stack_base)
-        if not os.path.isabs(path): return path
-        for base, label in repls:
-            if path == base or path.startswith(base + os.sep): return label + path[len(base):]
-        return path
-    return "\n".join(f"{getattr(fr.f_code, 'co_qualname', fr.f_code.co_name)} ({_shorten(fr.f_code.co_filename)}:{fr.f_lineno})" for fr in frames)
-
 def _lookup_id(lines, line_map, pos):
     for i in line_map.get(pos[0], ()):
         start,end = lines[i].span
@@ -204,6 +184,21 @@ class _Monitor:
         self.stack_base = os.path.dirname(stack_anchor.co_filename) if stack_anchor else None
         self.repls = _path_replacements() if stack_anchor else []
         self.calls, self.frames, self.locations = [], {}, {}
+
+    def _stack_str(self, frame):
+        if self.stack_anchor is None: return ""
+        frames,depth = [],0
+        for fr,line in traceback.walk_stack(frame):
+            frames.append((fr.f_code,line))
+            if fr.f_code is self.stack_anchor: depth = len(frames)  # Outermost call if recursive
+        return "\n".join(f"{code.co_qualname} ({self._shorten(code.co_filename)}:{line})" for code,line in reversed(frames[:depth]))
+
+    def _shorten(self, path):
+        if self.stack_base and path.startswith(self.stack_base + os.sep): return os.path.relpath(path, self.stack_base)
+        if not os.path.isabs(path): return path
+        for base, label in self.repls:
+            if path == base or path.startswith(base + os.sep): return label + path[len(base):]
+        return path
 
     def _locations(self, code):
         "Map bytecode offsets to statement and comprehension indices once per code object."
@@ -234,7 +229,7 @@ class _Monitor:
         if code is self.target:
             if len(self.calls) >= _MAX_CALLS: return
             data = {info.key: {"count": 0, "vars": {v: [] for v in info.vars}} for info in self.lines}
-            self.calls.append((_stack_str(frame, self.stack_anchor, self.stack_base, self.repls), data))
+            self.calls.append((self._stack_str(frame), data))
         else:
             if not (parent := self.frames.get(id(frame.f_back))): return
             data = parent[0]
