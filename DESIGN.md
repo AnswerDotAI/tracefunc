@@ -96,14 +96,11 @@ This ensures statement lines record only the names relevant to that statement, w
 
 ## Dynamic tracing
 
-### Monitoring and scope filtering
+### Monitoring scope
 
-The tracer uses `sys.monitoring` with `INSTRUCTION`, `PY_START`, `PY_RETURN`, and `PY_UNWIND` events. Frames are considered in scope if:
+`sys.monitoring.set_local_events` enables `PY_START`, `INSTRUCTION` and `PY_RETURN` on the target code object and the code objects nested in its `co_consts`. Each call to the target starts a trace. A nested function, method, class body or generator contributes to its caller's trace when the caller is being traced.
 
-- `code.co_filename` matches the target file, and
-- `code.co_firstlineno` is within the source block range for `target_func`.
-
-This keeps tracing focused to the target function and any nested defs within its source block. Comprehension frames are included and mapped to their corresponding comprehension line.
+`PY_UNWIND` is global because Python doesn't support it as a local event. The callback ignores untraced frames. Tracefunc clears the events and callbacks before releasing its monitoring ID.
 
 ### Call stack capture
 
