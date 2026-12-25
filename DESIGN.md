@@ -65,9 +65,11 @@ A single physical line can contain multiple AST statements, which become separat
 
 For a nested function or method, the parser adds an `if True:` line above the definition and subtracts one from `block_first_lineno`. This preserves the original byte columns even when a multiline string starts at column zero on a later line.
 
-### Enumerate AST line nodes
+### Discover snippets and their variables
 
-The implementation recursively walks the AST under the function node and collects all nodes of the "line" types listed above, excluding the root function definition itself.
+`_line_names` walks the children of the target function once, in preorder. Each AST line starts a fresh set of names. For example, in `xs = [f(x) for x in data]`, the assignment records `xs`; the comprehension records `f`, `x` and `data`. A lambda also starts a fresh set, but has no snippet of its own.
+
+The walk includes names bound by function and class definitions, imports and exception handlers, and names declared by `global` and `nonlocal`.
 
 ### Span slicing and key creation
 
@@ -75,19 +77,6 @@ The implementation recursively walks the AST under the function node and collect
 - Compound statements use a header-only span that stops at the first body element.
 - Slice the original UTF-8 source at the same byte offsets used to match bytecode positions.
 - Duplicate snippets are disambiguated by appending spaces until unique.
-
-### `NameCollector` (variable discovery)
-
-`NameCollector` is a module-level AST visitor used to collect identifier names for a given line node. Rules:
-
-- Do not descend into nested line nodes (they are separate output lines).
-- Do not descend into lambdas (separate scope).
-- Do not descend into comprehensions unless the root node is the comprehension.
-- For `def`/`class` nodes, include the defined name.
-- For `import` nodes, include introduced names.
-- For `except` handlers, include the exception name and any names referenced in the handler type.
-
-This ensures statement lines record only the names relevant to that statement, while comprehension lines include the internal iteration variables.
 
 ---
 
@@ -159,7 +148,6 @@ The tests emphasize:
 - duplicate key disambiguation
 - sample cap and count growth
 - recursion and `target_func` selection
-- `NameCollector` behavior in isolation
 - stack string capture and call-site differentiation
 
 ---

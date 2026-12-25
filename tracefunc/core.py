@@ -49,35 +49,23 @@ _iter_opnames = {"LIST_APPEND", "SET_ADD", "MAP_ADD", "YIELD_VALUE"}
 _MAX_SAMPLES = 10
 _MAX_CALLS = 10
 
-class _NameCollector(ast.NodeVisitor):
-    "Collect identifier names for one AST line node without descending into nested line nodes, lambdas, or inner comprehensions."
-    def __init__(self, root_node): self.root_node, self.names = root_node, set()
+def _line_names(root):
+    "Map snippet nodes in source tree order to their names, excluding nested snippets and lambdas."
+    lines = {}
+    def visit(node, names):
+        if isinstance(node, _line_node_types): lines[node] = names = set()
+        elif isinstance(node, ast.Lambda): names = set()
 
-    def visit_Name(self, node): self.names.add(node.id)
-    def visit_Global(self, node): self.names.update(node.names)
-    visit_Nonlocal = visit_Global
+        if isinstance(node, ast.Name): names.add(node.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)): names.update(node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
+            if node.name: names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names: names.add(a.asname or a.name.partition('.')[0])
+        for child in ast.iter_child_nodes(node): visit(child, names)
 
-    def visit(self, node):
-        if node is not self.root_node and isinstance(node, (_line_node_types, ast.Lambda)): return
-        super().visit(node)
-
-    def visit_FunctionDef(self, node):
-        self.names.add(node.name)
-        self.generic_visit(node)
-    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
-
-    def visit_ExceptHandler(self, node):
-        if node.name: self.names.add(node.name)
-        self.generic_visit(node)
-
-    def visit_Import(self, node):
-        for a in node.names: self.names.add(a.asname or a.name.partition('.')[0])
-    visit_ImportFrom = visit_Import
-
-def _line_nodes(root):
-    for child in ast.iter_child_nodes(root):
-        if isinstance(child, _line_node_types): yield child
-        yield from _line_nodes(child)
+    for child in ast.iter_child_nodes(root): visit(child, set())
+    return lines
 
 def _analyze_target(code):
     "Map snippet keys to variable names and instruction positions to snippet keys."
@@ -110,16 +98,14 @@ def _analyze_target(code):
     def idx(ln, col): return offsets[ln-1] + col
 
     names, stmts, comps = {}, {}, {}
-    for node in _line_nodes(root):
+    for node,variables in _line_names(root).items():
         start = pos(node)
         body = node.cases if isinstance(node, ast.Match) else getattr(node, 'body', None)
         end = pos(body[0]) if body else (node.end_lineno, node.end_col_offset)
         key = lines_text[idx(*start):idx(*end)].decode().strip()
         if isinstance(node, ast.GeneratorExp) and not key.startswith('('): key = f'({key})'
         while key in names: key += " "
-        collector = _NameCollector(node)
-        collector.visit(node)
-        names[key] = sorted(collector.names)
+        names[key] = sorted(variables)
         if isinstance(node, _comp_node_types):
             # The outer LIST_APPEND of [[j for j in row] for row in rows] points to the inner list.
             elt = node.key if isinstance(node, ast.DictComp) else node.elt
