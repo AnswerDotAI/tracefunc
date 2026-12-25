@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.10
+
+### Bug Fixes
+
+- Trace a decorated wrapper's own source instead of the wrapped function ([#7](https://github.com/AnswerDotAI/tracefunc/pull/7)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.9
 
 ### New Features
