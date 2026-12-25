@@ -74,16 +74,13 @@ class _NameCollector(ast.NodeVisitor):
         for a in node.names: self.names.add(a.asname or a.name.partition('.')[0])
     visit_ImportFrom = visit_Import
 
-class _LineInfo:
-    def __init__(self, key, vars, span): self.key, self.vars, self.span = key, vars, span
-
 def _line_nodes(root):
     for child in ast.iter_child_nodes(root):
         if isinstance(child, _line_node_types): yield child
         yield from _line_nodes(child)
 
 def _analyze_target(code):
-    "Parse the monitored code's source into `_LineInfo` entries and line-to-id lookup maps."
+    "Map snippet keys to variable names and instruction positions to snippet keys."
     try: src_lines, block_first_lineno = inspect.getsourcelines(code)
     except (OSError, TypeError) as e: raise ValueError("requires a Python function with retrievable source code.") from e
     # Parse nested definitions in a suite to keep the original columns, even inside multiline strings.
@@ -112,27 +109,25 @@ def _analyze_target(code):
     def absolute(ln, col): return block_first_lineno + ln - 1, col
     def idx(ln, col): return offsets[ln-1] + col
 
-    infos, keys, stmts, comps = [], set(), {}, {}
+    names, stmts, comps = {}, {}, {}
     for node in _line_nodes(root):
         start = pos(node)
         body = node.cases if isinstance(node, ast.Match) else getattr(node, 'body', None)
         end = pos(body[0]) if body else (node.end_lineno, node.end_col_offset)
         key = lines_text[idx(*start):idx(*end)].decode().strip()
         if isinstance(node, ast.GeneratorExp) and not key.startswith('('): key = f'({key})'
-        while key in keys: key += " "
-        keys.add(key)
+        while key in names: key += " "
         collector = _NameCollector(node)
         collector.visit(node)
-        a,b = absolute(*start),absolute(*end)
-        tmap = comps if isinstance(node, _comp_node_types) else stmts
-        for ln in range(a[0], b[0]+1): tmap.setdefault(ln, []).append(len(infos))
-        infos.append(_LineInfo(key, tuple(sorted(collector.names)), (a,b)))
-
-    def span_key(i):
-        a,b = infos[i].span
-        return b[0]-a[0], b[1]-a[1]
-    for ids in (*stmts.values(), *comps.values()): ids.sort(key=span_key)
-    return infos, stmts, comps
+        names[key] = sorted(collector.names)
+        if isinstance(node, _comp_node_types):
+            # The outer LIST_APPEND of [[j for j in row] for row in rows] points to the inner list.
+            elt = node.key if isinstance(node, ast.DictComp) else node.elt
+            comps[absolute(*pos(elt))] = key
+        else:
+            a,b = absolute(*start),absolute(*end)
+            for ln in range(a[0], b[0]+1): stmts.setdefault(ln, []).append((a,b,key))
+    return names, stmts, comps
 
 def _describe(value, max_len=50):
     try: r = repr(value)
@@ -148,6 +143,13 @@ def _lookup_name(name, frame):
     if hasattr(builtins, name): return getattr(builtins, name)
     raise NameError(name)
 
+def _snapshot(entry, frame):
+    entry["count"] += 1
+    if entry["count"] > _MAX_SAMPLES: return
+    for name,samples in entry["vars"].items():
+        try: samples.append(_describe(_lookup_name(name, frame)))
+        except Exception: samples.append(("NameError", "<unavailable>"))
+
 def _path_replacements():
     repls = []
     if venv := os.environ.get("VIRTUAL_ENV"): repls.append((os.path.realpath(venv), "$VIRTUAL_ENV"))
@@ -161,10 +163,9 @@ def _path_replacements():
     repls.sort(key=lambda x: len(x[0]), reverse=True)
     return repls
 
-def _lookup_id(lines, line_map, pos):
-    for i in line_map.get(pos[0], ()):
-        start,end = lines[i].span
-        if start <= pos < end: return i
+def _key_at(stmts, pos):
+    for start,end,key in reversed(stmts.get(pos[0], ())):
+        if start <= pos < end: return key
 
 def _code_tree(code):
     yield code
@@ -175,7 +176,7 @@ class _Monitor:
     "Hold per-run monitoring state and callbacks for one tracefunc invocation."
     def __init__(self, target_func, stack_anchor):
         self.target = getattr(target_func, '__code__', None)
-        self.lines, self.stmts, self.comps = _analyze_target(self.target)
+        self.names, self.stmts, self.comps = _analyze_target(self.target)
         self.stack_anchor = stack_anchor
         self.stack_base = os.path.dirname(stack_anchor.co_filename) if stack_anchor else None
         self.repls = _path_replacements() if stack_anchor else []
@@ -197,34 +198,22 @@ class _Monitor:
         return path
 
     def _locations(self, code):
-        "Map bytecode offsets to statement and comprehension indices once per code object."
-        positions,iterations = {},set()
+        "Cache statement and comprehension keys by instruction offset."
+        stmts = {} if code.co_name in _comp_code_names else self.stmts
+        locations = {}
         for ins in dis.get_instructions(code):
-            if ins.opname in _iter_opnames: iterations.add(ins.offset)
             p = ins.positions
-            if p.lineno is not None and p.col_offset is not None: positions[ins.offset] = p.lineno,p.col_offset
-        if code.co_name in _comp_code_names:
-            for pos in positions.values():
-                if (idx := _lookup_id(self.lines, self.comps, pos)) is not None:
-                    return {off:(None,idx) for off in iterations}
-            return {}
-        return {off:(_lookup_id(self.lines, self.stmts, pos), _lookup_id(self.lines, self.comps, pos) if off in iterations else None)
-                for off,pos in positions.items()}
-
-    def _snapshot(self, data, line_id, frame):
-        info = self.lines[line_id]
-        entry = data[info.key]
-        entry["count"] += 1
-        if entry["count"] > _MAX_SAMPLES: return
-        for name,samples in entry["vars"].items():
-            try: samples.append(_describe(_lookup_name(name, frame)))
-            except Exception: samples.append(("NameError", "<unavailable>"))
+            if p.lineno is None or p.col_offset is None: continue
+            pos = p.lineno,p.col_offset
+            comp = self.comps.get(pos) if ins.opname in _iter_opnames else None
+            locations[ins.offset] = _key_at(stmts, pos),comp
+        return locations
 
     def on_start(self, code, offset):
         frame = sys._getframe(1)
         if code is self.target:
             if len(self.calls) >= _MAX_CALLS: return
-            data = {info.key: {"count": 0, "vars": {v: [] for v in info.vars}} for info in self.lines}
+            data = {key: {"count": 0, "vars": {v: [] for v in vs}} for key,vs in self.names.items()}
             self.calls.append((self._stack_str(frame), data))
         else:
             if not (parent := self.frames.get(id(frame.f_back))): return
@@ -237,16 +226,16 @@ class _Monitor:
         frame = sys._getframe(1)
         if not (state := self.frames.pop(id(frame), None)): return
         data,prev = state
-        if prev is not None: self._snapshot(data, prev, frame)
+        if prev is not None: _snapshot(data[prev], frame)
 
     def on_instruction(self, code, offset):
         frame = sys._getframe(1)
         if not (state := self.frames.get(id(frame))): return
         data,prev = state
         cur,comp = self.locations[code].get(offset, (None,None))
-        if comp is not None: self._snapshot(data, comp, frame)
+        if comp is not None: _snapshot(data[comp], frame)
         if cur is None or cur == prev: return
-        if prev is not None: self._snapshot(data, prev, frame)
+        if prev is not None: _snapshot(data[prev], frame)
         self.frames[id(frame)] = data,cur
 
     def run(self, fn, args, kwargs):

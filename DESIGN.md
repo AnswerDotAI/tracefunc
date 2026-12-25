@@ -73,7 +73,7 @@ The implementation recursively walks the AST under the function node and collect
 
 - Simple statements and comprehensions use their full node span.
 - Compound statements use a header-only span that stops at the first body element.
-- Slice the dedented UTF-8 source at the same byte offsets used to match bytecode positions.
+- Slice the original UTF-8 source at the same byte offsets used to match bytecode positions.
 - Duplicate snippets are disambiguated by appending spaces until unique.
 
 ### `NameCollector` (variable discovery)
@@ -110,22 +110,19 @@ If `target_func` is `None`, `stack_str` is empty.
 
 ### Mapping execution position to an AST line
 
-The first time a code object runs, `_Monitor` matches each instruction's line and byte column from `dis.get_instructions` to the smallest enclosing AST span. Two statements on the same physical line have different spans. Subsequent events use the instruction offset to look up the matching statement and comprehension directly.
+The AST walk visits parents before children. Each physical line has a list of statement spans with their snippet keys. Searching the list in reverse finds the innermost statement containing an instruction’s line and UTF-8 byte column, even when several statements share a line.
+
+On first use of a code object, `_Monitor` reads `dis.get_instructions` and caches the statement and comprehension keys for each bytecode offset.
 
 ### Statement transitions and snapshots
 
-Per frame, the tracer tracks the current AST line id. When it changes, the previous line is snapshotted. On `PY_RETURN` / `PY_UNWIND`, the current line is also snapshotted.
-
-This "snapshot after line completes" approach makes assignment lines reflect updated values.
+Each frame tracks its current statement key. When the key changes, the tracer samples the previous statement’s variables, after any assignments have taken effect. It samples the final statement on `PY_RETURN` or `PY_UNWIND`. Recursive calls share keys but keep separate counts and samples.
 
 ### Comprehension handling
 
-Comprehensions are their own AST line nodes and are traced per iteration.
+CPython marks a comprehension's result instruction (`LIST_APPEND`, `SET_ADD`, `MAP_ADD` or `YIELD_VALUE`) with the position of the element expression. For a dictionary the position starts at the key. Tracefunc indexes those positions separately from statements.
 
-- Each comprehension frame is mapped back to its comprehension line by scanning instruction positions until a span match is found.
-- Per-iteration snapshots are taken when iteration-result opcodes execute: `LIST_APPEND`, `SET_ADD`, `MAP_ADD`, and `YIELD_VALUE`.
-
-This yields per-iteration variable values for comprehension internals.
+For example, in `[[j for j in range(i)] for i in range(4)]`, the inner append points at `j`. The outer append points at the opening bracket of the inner list. Matching the innermost enclosing comprehension would attribute all ten hits to the inner loop. Matching result positions gives six inner hits and four outer hits.
 
 ### Variable value capture
 
