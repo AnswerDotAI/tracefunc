@@ -25,7 +25,7 @@ def _basic():
 
 
 def _comp_expr(n):
-    [i for i in range(n)]
+    [{j:i for j in range(i)} for i in range(n)]
     return n
 
 
@@ -151,22 +151,15 @@ second"""
     def factory(): return lambda x: x+1
     with pytest.raises(ValueError): tracefunc(factory(), 2)
 
-def test_comprehension_expression_statement_now_records_the_comprehension_line():
+def test_nested_comprehension_hits():
     _, res = tracefunc(_comp_expr, 4)[0]
-
-    # Now: Expr stmt + comprehension node + return
-    assert len(res) == 3
-
-    # Expr(ListComp) statement itself has no vars (we don't descend into comp for that stmt).
-    count_stmt, vars_stmt = res["[i for i in range(n)]"]
-    assert count_stmt == 1
-    assert vars_stmt == {}
-
-    # The comprehension node line is separate and shows internal i iteration values.
-    count_comp, vars_comp = res["[i for i in range(n)] "]
-    assert count_comp == 4
-    assert "i" in vars_comp
-    assert [t[1] for t in vars_comp["i"]] == ["0", "1", "2", "3"]
+    expr = "[{j:i for j in range(i)} for i in range(n)]"
+    assert len(res) == 4
+    assert res[expr] == (1, {})
+    outer, outer_vars = res[expr + " "]
+    inner, inner_vars = res["{j:i for j in range(i)}"]
+    assert outer == 4 and [v for _,v in outer_vars["i"]] == ["0", "1", "2", "3"]
+    assert inner == 6 and [v for _,v in inner_vars["j"]] == ["0", "0", "1", "0", "1", "2"]
 
 
 def test_generator_snapshots():
