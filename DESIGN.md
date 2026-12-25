@@ -61,12 +61,9 @@ A single physical line can contain multiple AST statements, which become separat
 
 ### Source acquisition
 
-- Uses `inspect.getsourcelines(target_func)` and `textwrap.dedent` to parse a clean AST.
-- Tracks `block_first_lineno` and base indentation so AST coordinates map back to file coordinates.
+`inspect.getsourcelines(code)` returns the definition that owns the monitored code object. Passing the function instead would follow `__wrapped__` to a different definition.
 
-### Locate the correct function node
-
-Because `getsourcelines` can return a block with multiple defs, the parser selects the `ast.FunctionDef` or `ast.AsyncFunctionDef` by name and line number relative to the retrieved block.
+For a nested function or method, the parser adds an `if True:` line above the definition and subtracts one from `block_first_lineno`. This preserves the original byte columns even when a multiline string starts at column zero on a later line.
 
 ### Enumerate AST line nodes
 

@@ -17,7 +17,7 @@ If `fn` raises, `tracefunc` stores the exception on `res.exc` and returns all tr
 # - title: Tracing API
 
 from itertools import accumulate
-import ast, builtins, dis, inspect, os, sys, sysconfig, textwrap, traceback
+import ast, builtins, dis, inspect, os, sys, sysconfig, traceback
 
 __all__ = ['tracefunc', 'TraceResults']
 
@@ -82,24 +82,20 @@ def _line_nodes(root):
         if isinstance(child, _line_node_types): yield child
         yield from _line_nodes(child)
 
-def _find_target_node(target_func):
-    try: src_lines, block_first_lineno = inspect.getsourcelines(target_func)
+def _analyze_target(code):
+    "Parse the monitored code's source into `_LineInfo` entries and line-to-id lookup maps."
+    try: src_lines, block_first_lineno = inspect.getsourcelines(code)
     except (OSError, TypeError) as e: raise ValueError("requires a Python function with retrievable source code.") from e
-    src = textwrap.dedent("".join(src_lines))
-    nonblank = [ln for ln in src_lines if ln.strip()]
-    base_indent = min((len(ln) - len(ln.lstrip(" \t")) for ln in nonblank), default=0)
-    want_rel = target_func.__code__.co_firstlineno - block_first_lineno + 1
-    root = None
-    for n in ast.parse(src).body:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == target_func.__name__:
-            if getattr(n, "lineno", None) == want_rel: return src, block_first_lineno, base_indent, n
-            root = root or n
-    if root is None: raise ValueError("Could not locate function definition in retrieved source.")
-    return src, block_first_lineno, base_indent, root
-
-def _analyze_target(target_func):
-    "Parse `target_func` source into `_LineInfo` entries and line-to-id lookup maps."
-    src, block_first_lineno, base_indent, root = _find_target_node(target_func)
+    # Parse nested definitions in a suite to keep the original columns, even inside multiline strings.
+    nested = src_lines[0][0].isspace()
+    if nested:
+        src_lines.insert(0, "if True:\n")
+        block_first_lineno -= 1
+    src = "".join(src_lines)
+    root = ast.parse(src).body[0]
+    if nested: root = root.body[0]
+    if not isinstance(root, (ast.FunctionDef, ast.AsyncFunctionDef)) or root.name != code.co_name:
+        raise ValueError("Could not locate function definition in retrieved source.")
     # AST and bytecode columns both count UTF-8 bytes, not characters.
     lines_text = src.encode()
     lines = lines_text.splitlines(keepends=True)
@@ -113,7 +109,7 @@ def _analyze_target(target_func):
         line = lines[ln-1]
         return ln,len(line)-len(line.lstrip())
 
-    def absolute(ln, col): return block_first_lineno + ln - 1, base_indent + col
+    def absolute(ln, col): return block_first_lineno + ln - 1, col
     def idx(ln, col): return offsets[ln-1] + col
 
     infos, keys, stmts, comps = [], set(), {}, {}
@@ -178,8 +174,8 @@ def _code_tree(code):
 class _Monitor:
     "Hold per-run monitoring state and callbacks for one tracefunc invocation."
     def __init__(self, target_func, stack_anchor):
-        self.lines, self.stmts, self.comps = _analyze_target(target_func)
-        self.target = target_func.__code__
+        self.target = getattr(target_func, '__code__', None)
+        self.lines, self.stmts, self.comps = _analyze_target(self.target)
         self.stack_anchor = stack_anchor
         self.stack_base = os.path.dirname(stack_anchor.co_filename) if stack_anchor else None
         self.repls = _path_replacements() if stack_anchor else []
