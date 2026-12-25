@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.11
+
+### Bug Fixes
+
+- Count nested comprehension iterations against the correct expression ([#8](https://github.com/AnswerDotAI/tracefunc/pull/8)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.10
 
 ### Bug Fixes
