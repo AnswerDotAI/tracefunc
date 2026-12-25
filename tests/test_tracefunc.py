@@ -139,6 +139,18 @@ def test_match_and_non_ascii_columns():
     assert list(trace) == ['match π:', 'case 1:', "v = 'λ'", 'return v']
     assert trace['return v'][0] == 1
 
+def test_traces_wrappers_own_source():
+    from functools import wraps
+    @wraps(_basic)
+    def wrapped():
+        text = """first
+second"""
+        return text
+    _,trace = tracefunc(wrapped)[0]
+    assert trace['return text'][0] == 1
+    def factory(): return lambda x: x+1
+    with pytest.raises(ValueError): tracefunc(factory(), 2)
+
 def test_comprehension_expression_statement_now_records_the_comprehension_line():
     _, res = tracefunc(_comp_expr, 4)[0]
 
