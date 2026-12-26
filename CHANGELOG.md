@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.12
+
+### Bug Fixes
+
+- Trace multiline match statements and capture their bound values ([#9](https://github.com/AnswerDotAI/tracefunc/pull/9)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.11
 
 ### Bug Fixes
