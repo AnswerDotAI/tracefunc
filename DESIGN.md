@@ -69,7 +69,7 @@ For a nested function or method, the parser adds an `if True:` line above the de
 
 `_line_names` walks the children of the target function once, in preorder. Each AST line starts a fresh set of names. For example, in `xs = [f(x) for x in data]`, the assignment records `xs`; the comprehension records `f`, `x` and `data`. A lambda also starts a fresh set, but has no snippet of its own.
 
-The walk includes names bound by function and class definitions, imports and exception handlers, and names declared by `global` and `nonlocal`.
+The walk includes names bound by function and class definitions, imports, exception handlers and pattern captures, and names declared by `global` and `nonlocal`.
 
 ### Span slicing and key creation
 
@@ -138,7 +138,7 @@ Values are recorded as (`type_name`, `truncated_repr`). Unavailable values (e.g.
 
 The tests emphasize:
 
-- output shape (`list` of `dict`s) and sample formatting
+- post-assignment samples, including names captured in match patterns
 - statement granularity (semicolon splits, one-line loop bodies)
 - comprehension tracing (separate line, per-iteration values)
 - generator expression key formatting

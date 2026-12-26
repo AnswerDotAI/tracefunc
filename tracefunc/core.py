@@ -58,8 +58,9 @@ def _line_names(root):
 
         if isinstance(node, ast.Name): names.add(node.id)
         elif isinstance(node, (ast.Global, ast.Nonlocal)): names.update(node.names)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
             if node.name: names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest: names.add(node.rest)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for a in node.names: names.add(a.asname or a.name.partition('.')[0])
         for child in ast.iter_child_nodes(node): visit(child, names)
@@ -72,26 +73,26 @@ def _analyze_target(code):
     try: src_lines, block_first_lineno = inspect.getsourcelines(code)
     except (OSError, TypeError) as e: raise ValueError("requires a Python function with retrievable source code.") from e
     # Parse nested definitions in a suite to keep the original columns, even inside multiline strings.
-    nested = src_lines[0][0].isspace()
-    if nested:
+    if nested := src_lines[0][0].isspace():
         src_lines.insert(0, "if True:\n")
         block_first_lineno -= 1
-    src = "".join(src_lines)
-    root = ast.parse(src).body[0]
+    root = ast.parse("".join(src_lines)).body[0]
     if nested: root = root.body[0]
     if not isinstance(root, (ast.FunctionDef, ast.AsyncFunctionDef)) or root.name != code.co_name:
         raise ValueError("Could not locate function definition in retrieved source.")
     # AST and bytecode columns both count UTF-8 bytes, not characters.
-    lines_text = src.encode()
-    lines = lines_text.splitlines(keepends=True)
+    lines = [s.encode() for s in src_lines]
+    src = b"".join(lines)
     offsets = list(accumulate(map(len, lines), initial=0))
 
     def pos(node):
         if not isinstance(node, ast.match_case): return node.lineno,node.col_offset
         # Only the pattern has coordinates. Include the case keyword and opening parentheses.
-        ln = node.pattern.lineno
-        while not lines[ln-1].lstrip().startswith(b'case'): ln -= 1
-        line = lines[ln-1]
+        ln,col = pos(node.pattern)
+        line = lines[ln-1][:col]
+        while not line.lstrip().startswith(b'case'):
+            ln -= 1
+            line = lines[ln-1]
         return ln,len(line)-len(line.lstrip())
 
     def absolute(ln, col): return block_first_lineno + ln - 1, col
@@ -102,7 +103,7 @@ def _analyze_target(code):
         start = pos(node)
         body = node.cases if isinstance(node, ast.Match) else getattr(node, 'body', None)
         end = pos(body[0]) if body else (node.end_lineno, node.end_col_offset)
-        key = lines_text[idx(*start):idx(*end)].decode().strip()
+        key = src[idx(*start):idx(*end)].decode().strip()
         if isinstance(node, ast.GeneratorExp) and not key.startswith('('): key = f'({key})'
         while key in names: key += " "
         names[key] = sorted(variables)
